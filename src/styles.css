@@ -38,6 +38,7 @@ footer>span{color:#788272}
 @media(max-width:520px){.prize-list{grid-template-columns:1fr}.prize{display:grid;grid-template-columns:38px 1fr;align-items:center}.prize small{grid-column:2}}
 
 .complete .summary + .btn { margin-top: 20px; }
+.index-detail > .btn { margin-bottom: 20px; }
 
 @media (max-width: 520px) {
   .header { gap: 12px; }
