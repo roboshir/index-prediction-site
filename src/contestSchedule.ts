@@ -7,5 +7,5 @@ export function entryWindow(contest: Schedule | null, now: number) {
   if (contest.status !== "open") return { open: false, label: "エントリー受付終了", state: "closed" };
   if (now < start) return { open: false, label: `${Number(contest.entryStart.slice(5,7))}月${Number(contest.entryStart.slice(8,10))}日 エントリー開始`, state: "upcoming" };
   if (now >= end) return { open: false, label: "エントリー受付終了", state: "closed" };
-  return { open: true, label: "指数を作成して参加", state: "open" };
+  return { open: true, label: "参加/Entry", state: "open" };
 }
