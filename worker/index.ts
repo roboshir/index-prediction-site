@@ -17,8 +17,8 @@ const stockSchema = z.object({
 
 const entrySchema = z.object({
   contestId: z.number().int().positive(),
-  email: z.string().email().max(254),
-  emailConfirm: z.string().email(),
+  email: z.string().trim().email().max(254),
+  emailConfirm: z.string().trim().email(),
   nickname: z.string().trim().min(1).max(30),
   indexName: z.string().trim().min(1).max(40),
   stocks: z.array(stockSchema).length(5),
@@ -122,14 +122,20 @@ async function createEntry(request: Request, env: Env) {
   if (allowed.results.length !== 5) return json({ error: "登録されていない銘柄が含まれています" }, 400);
 
   const entryPublicId = publicId();
-  const insert = await env.DB.prepare(`
+  const insertEntry = env.DB.prepare(`
     INSERT INTO entries(contest_id,entry_public_id,email,nickname,index_name)
     VALUES(?,?,?,?,?)
-  `).bind(contest.id, entryPublicId, value.email.toLowerCase(), value.nickname, value.indexName).run();
+    ON CONFLICT(contest_id, email COLLATE NOCASE) DO NOTHING
+  `).bind(contest.id, entryPublicId, value.email.toLowerCase(), value.nickname, value.indexName);
+  const insertStocks = value.stocks.map((stock) => env.DB.prepare(`
+    INSERT INTO entry_stocks(entry_id,stock_code,weight)
+    SELECT id,?,? FROM entries WHERE entry_public_id=?
+  `).bind(stock.code, stock.weight, entryPublicId));
+  const [insert] = await env.DB.batch([insertEntry, ...insertStocks]);
+  if (!insert.meta.changes) {
+    return json({ error: "このメールアドレスは、すでにこの大会にエントリーしています" }, 409);
+  }
   const entryId = insert.meta.last_row_id;
-  await env.DB.batch(value.stocks.map((stock) => env.DB.prepare(`
-    INSERT INTO entry_stocks(entry_id,stock_code,weight) VALUES(?,?,?)
-  `).bind(entryId, stock.code, stock.weight)));
 
   try {
     await recalculateEntry(env, Number(entryId));
