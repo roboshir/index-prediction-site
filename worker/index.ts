@@ -96,7 +96,7 @@ async function currentContest(env: Env) {
     GROUP BY c.id
     ORDER BY c.id DESC
     LIMIT 1
-  `).first<Schedule & { id: number }>();
+  `).first<Schedule & EntryMailContest & { id: number }>();
 }
 
 async function getContest(env: Env) {
@@ -137,9 +137,11 @@ async function createEntry(request: Request, env: Env) {
     console.error("entry_recalculation_failed", error instanceof Error ? error.name : "unknown");
   }
 
+  const names = new Map(allowed.results.map((stock) => [stock.code, stock.name]));
+  const stocks = value.stocks.map(stock => ({ ...stock, name: names.get(stock.code) }));
   let emailSent = false;
   try {
-    emailSent = await sendEntryEmail(env, { ...value, entryPublicId });
+    emailSent = await sendEntryEmail(env, { ...value, entryPublicId, contest, stocks });
     await env.DB.prepare(`
       UPDATE entries SET email_delivery_status=?,last_email_sent_at=CURRENT_TIMESTAMP WHERE id=?
     `).bind(emailSent ? "sent" : "failed", entryId).run();
@@ -147,8 +149,7 @@ async function createEntry(request: Request, env: Env) {
     await env.DB.prepare(`UPDATE entries SET email_delivery_status='failed' WHERE id=?`).bind(entryId).run();
   }
 
-  const names = new Map(allowed.results.map((stock) => [stock.code, stock.name]));
-  return json({ entryPublicId, nickname: value.nickname, indexName: value.indexName, stocks: value.stocks.map((stock) => ({ ...stock, name: names.get(stock.code) })), emailSent }, 201);
+  return json({ entryPublicId, nickname: value.nickname, indexName: value.indexName, stocks, emailSent }, 201);
 }
 
 async function recalculateEntry(env: Env, entryId: number) {
@@ -196,28 +197,40 @@ async function recalculateEntry(env: Env, entryId: number) {
   ]);
 }
 
+type EntryMailContest = { name: string; contestStart: string; contestEnd: string };
+
 async function sendEntryEmail(env: Env, data: {
   email: string;
   nickname: string;
   indexName: string;
   entryPublicId: string;
-  stocks: { code: string; weight: number }[];
+  contest: EntryMailContest;
+  stocks: { code: string; weight: number; name?: string }[];
 }) {
-  if (env.APP_ENV !== "production" || !env.RESEND_API_KEY) {
-    console.info("email_skipped_in_development", data.entryPublicId);
-    return true;
-  }
-  const list = data.stocks.map((stock) => `${stock.code}: ${stock.weight}%`).join(" / ");
-  const html = `<h1>エントリーが完了しました</h1><p>${escapeHtml(data.nickname)}さん</p><p>指数名：${escapeHtml(data.indexName)}</p><p><strong>Entry ID：${data.entryPublicId}</strong></p><p>${list}</p><p>成績確認時に必要です。大切に保管してください。</p><p><a href="${env.APP_URL}">${env.APP_URL}</a></p><small>このメールへの返信は不要です。</small>`;
+  if (env.APP_ENV !== "production" || !env.RESEND_API_KEY || !env.APP_URL || !env.EMAIL_FROM) return false;
+
+  const indexUrl = new URL("/index/" + encodeURIComponent(data.entryPublicId), env.APP_URL).href;
+  const lines = [
+    "エントリーが完了しました。",
+    data.nickname + " さん",
+    "指数名：" + data.indexName,
+    "大会：" + data.contest.name,
+    "大会期間：" + data.contest.contestStart + " ～ " + data.contest.contestEnd,
+    "登録した銘柄・構成比率",
+    ...data.stocks.map(stock => [stock.code, stock.name, stock.weight + "%"].filter(Boolean).join(" ")),
+    "現在、構成銘柄はすべて公開しています。",
+  ];
+  const html = lines.map(line => "<p>" + escapeHtml(line) + "</p>").join("")
+    + '<p><a href="' + escapeHtml(indexUrl) + '">自分の指数ページを見る</a></p>';
   const response = await fetch("https://api.resend.com/emails", {
     method: "POST",
-    headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, "content-type": "application/json" },
+    headers: { authorization: "Bearer " + env.RESEND_API_KEY, "content-type": "application/json" },
     body: JSON.stringify({
       from: env.EMAIL_FROM,
       to: [data.email],
       subject: "マイ指数レース エントリー完了",
       html,
-      text: `株価予想インデックス・コンテストへのエントリーが完了しました。\nニックネーム：${data.nickname}\n指数名：${data.indexName}\nEntry ID：${data.entryPublicId}\n${list}\nEntry IDは大切に保管してください。\nこのメールへの返信は不要です。`,
+      text: [...lines, "自分の指数ページ：" + indexUrl].join("\n"),
     }),
   });
   return response.ok;
@@ -332,16 +345,18 @@ async function getEntry(url: URL, env: Env) {
 async function resend(url: URL, env: Env) {
   const entryPublicId = decodeURIComponent(url.pathname.split("/").at(-2) || "");
   const entry = await env.DB.prepare(`
-    SELECT id,email,nickname,index_name indexName,entry_public_id entryPublicId,last_email_sent_at lastSent
-    FROM entries WHERE entry_public_id=?
-  `).bind(entryPublicId).first<{ id: number; email: string; nickname: string; indexName: string; entryPublicId: string; lastSent: string | null }>();
+    SELECT e.id,e.email,e.nickname,e.index_name indexName,e.entry_public_id entryPublicId,
+           e.last_email_sent_at lastSent,c.name,c.contest_start contestStart,c.contest_end contestEnd
+    FROM entries e JOIN contests c ON c.id=e.contest_id WHERE e.entry_public_id=?
+  `).bind(entryPublicId).first<EntryMailContest & { id: number; email: string; nickname: string; indexName: string; entryPublicId: string; lastSent: string | null }>();
   if (!entry) return json({ error: "Entry IDが見つかりません" }, 404);
   if (entry.lastSent && Date.now() - Date.parse(`${entry.lastSent}Z`) < 10 * 60 * 1000) {
     return json({ error: "再送は10分以上あけてください" }, 429);
   }
-  const stocks = await env.DB.prepare(`SELECT stock_code code,weight FROM entry_stocks WHERE entry_id=?`)
-    .bind(entry.id).all<{ code: string; weight: number }>();
-  const sent = await sendEntryEmail(env, { ...entry, stocks: stocks.results });
+  const stocks = await env.DB.prepare(`SELECT es.stock_code code,es.weight,s.company_name name
+    FROM entry_stocks es JOIN stocks s ON s.code=es.stock_code WHERE es.entry_id=?`)
+    .bind(entry.id).all<{ code: string; name: string; weight: number }>();
+  const sent = await sendEntryEmail(env, { ...entry, contest: entry, stocks: stocks.results });
   await env.DB.prepare(`UPDATE entries SET email_delivery_status=?,last_email_sent_at=CURRENT_TIMESTAMP WHERE id=?`)
     .bind(sent ? "sent" : "failed", entry.id).run();
   return json({ sent });

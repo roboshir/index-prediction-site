@@ -47,7 +47,7 @@ npm run db:seed:local
 npm run dev
 ```
 
-表示されたローカルURLをブラウザで開いてください。ローカルでは `APP_ENV=development` のため、実在ユーザーへのメール送信を行わず成功扱いにします。
+表示されたローカルURLをブラウザで開いてください。`APP_ENV=development` ではメール送信をスキップし、送信済みとは表示しません。
 
 ## 動作確認の流れ
 
