@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { sendResendEmail } from "./sendResendEmail";
+export { WinnerNotificationWorkflow } from "./winnerWorkflow";
 import { entryWindow, type Schedule } from "../src/contestSchedule";
 
 interface Env {
@@ -225,16 +227,12 @@ async function sendEntryEmail(env: Env, data: {
   ];
   const escapedUrl = escapeHtml(indexUrl);
   const html = "<p>" + lines.map(escapeHtml).join("<br>") + '<br><a href="' + escapedUrl + '">' + escapedUrl + "</a></p>";
-  const response = await fetch("https://api.resend.com/emails", {
-    method: "POST",
-    headers: { authorization: "Bearer " + env.RESEND_API_KEY, "content-type": "application/json" },
-    body: JSON.stringify({
-      from: env.EMAIL_FROM,
-      to: [data.email],
-      subject: "マイ指数レース エントリー完了",
-      html,
-      text: [...lines, indexUrl].join("\n"),
-    }),
+  const response = await sendResendEmail(env.RESEND_API_KEY, {
+    from: env.EMAIL_FROM,
+    to: [data.email],
+    subject: "マイ指数レース エントリー完了",
+    html,
+    text: [...lines, indexUrl].join("\n"),
   });
   return response.ok;
 }
