@@ -101,6 +101,24 @@ function CompositionPie({stocks}:{stocks:RankingRow["stocks"]}){const sorted=sor
 
 function RankingRows({rows,navigate}:{rows:RankingRow[];navigate:Navigate}){return <>{rows.map(r=><tr className="ranking-row" key={r.entryPublicId}><td><b className="rank">{r.rank}</b></td><td>{r.nickname}</td><td>{r.indexName}<button type="button" className="composition-toggle" onClick={()=>navigate("index",r.entryPublicId)}>詳しく見る</button></td><td>{r.indexValue.toFixed(2)}</td><td><Rate value={r.returnRate}/></td></tr>)}{!rows.length&&<tr><td colSpan={5} className="empty">ランキングデータはまだありません。</td></tr>}</>}
 
+function RankingBreadcrumb({ navigate, detail = false }: { navigate: Navigate; detail?: boolean }) {
+  const follow = (event: React.MouseEvent<HTMLAnchorElement>, page: "home" | "ranking") => {
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    navigate(page);
+  };
+
+  return <nav className="breadcrumb" aria-label="パンくずリスト">
+    <a href="/" onClick={event => follow(event, "home")}>トップページ</a>
+    <span aria-hidden="true">›</span>
+    {detail ? <>
+      <a href="/ranking" onClick={event => follow(event, "ranking")}>ランキング</a>
+      <span aria-hidden="true">›</span>
+      <span aria-current="page">指数詳細</span>
+    </> : <span aria-current="page">ランキング</span>}
+  </nav>;
+}
+
 function RankingPage({navigate}:{navigate:Navigate}){
   const[rows,setRows]=useState<RankingRow[]>([]);
   const[page,setPage]=useState(1);const[total,setTotal]=useState(1);
@@ -114,7 +132,8 @@ function RankingPage({navigate}:{navigate:Navigate}){
     return()=>{active=false};
   },[page,filter]);
   const search=(e:React.FormEvent)=>{e.preventDefault();setPage(1);setFilter({query:query.trim(),field})};
-  return <div className="page"><div className="page-title"><div className="eyebrow">LEADERBOARD</div><h1>ランキング</h1>{asOf&&<p>{asOf} 終値時点の最新順位です。</p>}<RankingDisclosure/></div>
+  return <div className="page ranking-page"><RankingBreadcrumb navigate={navigate}/>
+  <div className="page-title"><div className="eyebrow">LEADERBOARD</div><h1>ランキング</h1>{asOf&&<p>{asOf} 終値時点の最新順位です。</p>}<RankingDisclosure/></div>
     <Card><form className="ranking-search" role="search" onSubmit={search}>
       <label>検索対象<select value={field} onChange={e=>setField(e.target.value)}><option value="all">すべて</option><option value="nickname">ニックネーム</option><option value="indexName">指数名</option></select></label>
       <label>キーワード<input type="search" maxLength={100} placeholder="ニックネーム・指数名で検索" value={query} onChange={e=>setQuery(e.target.value)}/></label>
@@ -128,4 +147,4 @@ function LookupPage(){const[id,setId]=useState("");const[data,setData]=useState<
 
 function Footer(){return <footer><div className="brand"><span className="brand-mark">M</span><span>マイ指数レース</span></div><p>教育・エンターテインメント目的のシミュレーションです。投資助言・勧誘ではありません。</p><nav className="footer-legal" aria-label="規約・個人情報"><a href="/terms">利用規約</a><a href="/privacy">プライバシーポリシー</a></nav><span>© 2026 マイ指数レース</span></footer>}
 
-function IndexPage({id,navigate}:{id:string;navigate:Navigate}){const[data,setData]=useState<EntryDetail|null>(null);const[error,setError]=useState("");useEffect(()=>{let meta=document.querySelector('meta[name="robots"]') as HTMLMetaElement|null;if(!meta){meta=document.createElement("meta");meta.name="robots";document.head.appendChild(meta)}const previous=meta.content;meta.content="noindex, nofollow";api.entry(id).then(setData).catch(e=>setError(e.message));return()=>{if(meta)meta.content=previous}},[id]);if(error)return <div className="page"><div className="error">{error}</div><Button kind="outline" onClick={()=>navigate("ranking")}>ランキングへ戻る</Button></div>;if(!data)return <div className="page"><p>読み込み中…</p></div>;return <div className="page index-detail"><Button kind="outline" onClick={()=>navigate("ranking")}>← ランキングへ戻る</Button><div className="page-title"><div className="eyebrow">INDEX DETAIL</div><h1>{data.indexName}</h1><p>{data.nickname} さんのオリジナル指数</p></div><div className="index-summary"><Card className="score"><small>CURRENT RANK</small><strong>{data.rank?`${data.rank}位`:"—"}</strong><div><span>現在指数 <b>{data.indexValue.toFixed(2)}</b></span><span>騰落率 <b><Rate value={data.returnRate}/></b></span></div></Card><Card className="index-pie"><CompositionPie stocks={data.stockReturns}/></Card></div><Card><h2>構成銘柄</h2><div className="index-holdings">{sortedStocks(data.stockReturns).map(stock=><div key={stock.code}><span><strong>{stock.code}</strong> {stock.name}<small>基準 {stock.baseDate||"—"}　{stock.basePrice==null?"終値なし":`${stock.basePrice.toLocaleString("ja-JP",{maximumFractionDigits:2})}円`}</small></span><b>{stock.weight}%</b></div>)}</div></Card><Card className="chart-card"><h2>指数の推移</h2><div className="chart"><ResponsiveContainer width="100%" height="100%"><AreaChart data={data.history}><CartesianGrid stroke="#dce3d7" vertical={false}/><XAxis dataKey="date" stroke="#788272"/><YAxis domain={["auto","auto"]} stroke="#788272"/><Tooltip formatter={(value)=>[Number(value).toFixed(2),"指数値"]}/><Area type="monotone" dataKey="indexValue" stroke="#74b900" fill="#74b90020" strokeWidth={3}/></AreaChart></ResponsiveContainer></div></Card></div>}
+function IndexPage({id,navigate}:{id:string;navigate:Navigate}){const[data,setData]=useState<EntryDetail|null>(null);const[error,setError]=useState("");useEffect(()=>{let meta=document.querySelector('meta[name="robots"]') as HTMLMetaElement|null;if(!meta){meta=document.createElement("meta");meta.name="robots";document.head.appendChild(meta)}const previous=meta.content;meta.content="noindex, nofollow";api.entry(id).then(setData).catch(e=>setError(e.message));return()=>{if(meta)meta.content=previous}},[id]);if(error)return <div className="page"><div className="error">{error}</div><Button kind="outline" onClick={()=>navigate("ranking")}>ランキングへ戻る</Button></div>;if(!data)return <div className="page"><p>読み込み中…</p></div>;return <div className="page index-detail"><RankingBreadcrumb navigate={navigate} detail/><div className="page-title"><div className="eyebrow">INDEX DETAIL</div><h1>{data.indexName}</h1><p>{data.nickname} さんのオリジナル指数</p></div><div className="index-summary"><Card className="score"><small>CURRENT RANK</small><strong>{data.rank?`${data.rank}位`:"—"}</strong><div><span>現在指数 <b>{data.indexValue.toFixed(2)}</b></span><span>騰落率 <b><Rate value={data.returnRate}/></b></span></div></Card><Card className="index-pie"><CompositionPie stocks={data.stockReturns}/></Card></div><Card><h2>構成銘柄</h2><div className="index-holdings">{sortedStocks(data.stockReturns).map(stock=><div key={stock.code}><span><strong>{stock.code}</strong> {stock.name}<small>基準 {stock.baseDate||"—"}　{stock.basePrice==null?"終値なし":`${stock.basePrice.toLocaleString("ja-JP",{maximumFractionDigits:2})}円`}</small></span><b>{stock.weight}%</b></div>)}</div></Card><Card className="chart-card"><h2>指数の推移</h2><div className="chart"><ResponsiveContainer width="100%" height="100%"><AreaChart data={data.history}><CartesianGrid stroke="#dce3d7" vertical={false}/><XAxis dataKey="date" stroke="#788272"/><YAxis domain={["auto","auto"]} stroke="#788272"/><Tooltip formatter={(value)=>[Number(value).toFixed(2),"指数値"]}/><Area type="monotone" dataKey="indexValue" stroke="#74b900" fill="#74b90020" strokeWidth={3}/></AreaChart></ResponsiveContainer></div></Card></div>}
