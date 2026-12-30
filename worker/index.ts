@@ -1,15 +1,9 @@
 import { z } from "zod";
-import { sendResendEmail } from "./sendResendEmail";
-export { WinnerNotificationWorkflow } from "./winnerWorkflow";
 import { entryWindow, type Schedule } from "../src/contestSchedule";
 
 interface Env {
   DB: D1Database;
   ASSETS: Fetcher;
-  RESEND_API_KEY?: string;
-  APP_ENV?: string;
-  APP_URL?: string;
-  EMAIL_FROM?: string;
 }
 
 const stockSchema = z.object({
@@ -19,15 +13,16 @@ const stockSchema = z.object({
 
 const entrySchema = z.object({
   contestId: z.number().int().positive(),
-  email: z.string().trim().email().max(254),
-  emailConfirm: z.string().trim().email(),
+  contact: z.string().trim().max(254).toLowerCase().transform((value, context) => {
+    if (z.string().email().safeParse(value).success) return value;
+    if (/^@?[a-z0-9_]{1,15}$/.test(value)) return "@" + value.replace(/^@/, "");
+    context.addIssue({ code: "custom", message: "メールアドレスまたはXのユーザー名を入力してください" });
+    return z.NEVER;
+  }),
   nickname: z.string().trim().min(1).max(30),
   indexName: z.string().trim().min(1).max(40),
   stocks: z.array(stockSchema).length(5),
 }).superRefine((value, context) => {
-  if (value.email.toLowerCase() !== value.emailConfirm.toLowerCase()) {
-    context.addIssue({ code: "custom", message: "メールアドレスが一致しません" });
-  }
   if (new Set(value.stocks.map((stock) => stock.code)).size !== 5) {
     context.addIssue({ code: "custom", message: "銘柄が重複しています" });
   }
@@ -51,7 +46,6 @@ export default {
       if (url.pathname === "/api/stocks" && request.method === "GET") return getStocks(url, env);
       if (url.pathname === "/api/entries" && request.method === "POST") return createEntry(request, env);
       if (url.pathname === "/api/rankings" && request.method === "GET") return getRankings(url, env);
-      if (/^\/api\/entries\/[^/]+\/resend$/.test(url.pathname) && request.method === "POST") return resend(url, env);
       if (/^\/api\/entries\/[^/]+$/.test(url.pathname) && request.method === "GET") return getEntry(url, env);
       if (url.pathname.startsWith("/api/")) return json({ error: "APIが見つかりません" }, 404);
       return env.ASSETS.fetch(request);
@@ -98,7 +92,7 @@ async function currentContest(env: Env) {
     GROUP BY c.id
     ORDER BY c.id DESC
     LIMIT 1
-  `).first<Schedule & EntryMailContest & { id: number }>();
+  `).first<Schedule & { id: number }>();
 }
 
 async function getContest(env: Env) {
@@ -125,17 +119,17 @@ async function createEntry(request: Request, env: Env) {
 
   const entryPublicId = publicId();
   const insertEntry = env.DB.prepare(`
-    INSERT INTO entries(contest_id,entry_public_id,email,nickname,index_name)
+    INSERT INTO entries(contest_id,entry_public_id,contact,nickname,index_name)
     VALUES(?,?,?,?,?)
-    ON CONFLICT(contest_id, email COLLATE NOCASE) DO NOTHING
-  `).bind(contest.id, entryPublicId, value.email.toLowerCase(), value.nickname, value.indexName);
+    ON CONFLICT(contest_id, contact COLLATE NOCASE) DO NOTHING
+  `).bind(contest.id, entryPublicId, value.contact, value.nickname, value.indexName);
   const insertStocks = value.stocks.map((stock) => env.DB.prepare(`
     INSERT INTO entry_stocks(entry_id,stock_code,weight)
     SELECT id,?,? FROM entries WHERE entry_public_id=?
   `).bind(stock.code, stock.weight, entryPublicId));
   const [insert] = await env.DB.batch([insertEntry, ...insertStocks]);
   if (!insert.meta.changes) {
-    return json({ error: "このメールアドレスは、すでにこの大会にエントリーしています" }, 409);
+    return json({ error: "この連絡先は、すでにこの大会にエントリーしています" }, 409);
   }
   const entryId = insert.meta.last_row_id;
 
@@ -147,17 +141,7 @@ async function createEntry(request: Request, env: Env) {
 
   const names = new Map(allowed.results.map((stock) => [stock.code, stock.name]));
   const stocks = value.stocks.map(stock => ({ ...stock, name: names.get(stock.code) }));
-  let emailSent = false;
-  try {
-    emailSent = await sendEntryEmail(env, { ...value, entryPublicId, contest });
-    await env.DB.prepare(`
-      UPDATE entries SET email_delivery_status=?,last_email_sent_at=CURRENT_TIMESTAMP WHERE id=?
-    `).bind(emailSent ? "sent" : "failed", entryId).run();
-  } catch {
-    await env.DB.prepare(`UPDATE entries SET email_delivery_status='failed' WHERE id=?`).bind(entryId).run();
-  }
-
-  return json({ entryPublicId, nickname: value.nickname, indexName: value.indexName, stocks, emailSent }, 201);
+  return json({ entryPublicId, nickname: value.nickname, indexName: value.indexName, stocks }, 201);
 }
 
 async function recalculateEntry(env: Env, entryId: number) {
@@ -204,42 +188,6 @@ async function recalculateEntry(env: Env, entryId: number) {
     `),
   ]);
 }
-
-type EntryMailContest = { name: string; contestStart: string; contestEnd: string };
-
-async function sendEntryEmail(env: Env, data: {
-  email: string;
-  nickname: string;
-  indexName: string;
-  entryPublicId: string;
-  contest: EntryMailContest;
-}) {
-  if (env.APP_ENV !== "production" || !env.RESEND_API_KEY || !env.APP_URL || !env.EMAIL_FROM) return false;
-
-  const indexUrl = new URL("/index/" + encodeURIComponent(data.entryPublicId), env.APP_URL).href;
-  const lines = [
-    "エントリーが完了しました。",
-    data.nickname + " さん",
-    "指数名：" + data.indexName,
-    "大会：" + data.contest.name,
-    "大会期間：" + data.contest.contestStart + " ～ " + data.contest.contestEnd,
-    "自分の指数ページは以下のURLよりご覧いただけます。",
-  ];
-  const escapedUrl = escapeHtml(indexUrl);
-  const html = "<p>" + lines.map(escapeHtml).join("<br>") + '<br><a href="' + escapedUrl + '">' + escapedUrl + "</a></p>";
-  const response = await sendResendEmail(env.RESEND_API_KEY, {
-    from: env.EMAIL_FROM,
-    to: [data.email],
-    subject: "マイ指数レース エントリー完了",
-    html,
-    text: [...lines, indexUrl].join("\n"),
-  });
-  return response.ok;
-}
-
-const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (character) => ({
-  "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
-}[character]!));
 
 async function getRankings(url: URL, env: Env) {
   const query=(url.searchParams.get("q")||"").trim().slice(0,100);
@@ -301,10 +249,10 @@ async function getEntry(url: URL, env: Env) {
   const entryPublicId = decodeURIComponent(url.pathname.split("/").pop() || "");
   const entry = await env.DB.prepare(`
     SELECT e.id,e.entry_public_id entryPublicId,e.nickname,e.index_name indexName,
-           e.email_delivery_status status,c.contest_start contestStart,c.contest_end contestEnd
+           c.contest_start contestStart,c.contest_end contestEnd
     FROM entries e JOIN contests c ON c.id=e.contest_id
     WHERE e.entry_public_id=?
-  `).bind(entryPublicId).first<{ id: number; entryPublicId: string; nickname: string; indexName: string; status: string; contestStart: string; contestEnd: string }>();
+  `).bind(entryPublicId).first<{ id: number; entryPublicId: string; nickname: string; indexName: string; contestStart: string; contestEnd: string }>();
   if (!entry) return json({ error: "Entry IDが見つかりません" }, 404);
 
   const holdings = await env.DB.prepare(`SELECT es.stock_code code,s.company_name name,es.weight FROM entry_stocks es JOIN stocks s ON s.code=es.stock_code WHERE es.entry_id=? ORDER BY es.id`)
@@ -334,28 +282,10 @@ async function getEntry(url: URL, env: Env) {
     nickname: entry.nickname,
     indexName: entry.indexName,
     stocks: holdings.results,
-    emailSent: entry.status === "sent",
     rank: latest?.rank || null,
     indexValue: latest?.indexValue || 100,
     returnRate: latest?.returnRate || 0,
     stockReturns: returns,
     history: history.results.map((value) => ({ date: value.date, indexValue: value.indexValue })),
   });
-}
-
-async function resend(url: URL, env: Env) {
-  const entryPublicId = decodeURIComponent(url.pathname.split("/").at(-2) || "");
-  const entry = await env.DB.prepare(`
-    SELECT e.id,e.email,e.nickname,e.index_name indexName,e.entry_public_id entryPublicId,
-           e.last_email_sent_at lastSent,c.name,c.contest_start contestStart,c.contest_end contestEnd
-    FROM entries e JOIN contests c ON c.id=e.contest_id WHERE e.entry_public_id=?
-  `).bind(entryPublicId).first<EntryMailContest & { id: number; email: string; nickname: string; indexName: string; entryPublicId: string; lastSent: string | null }>();
-  if (!entry) return json({ error: "Entry IDが見つかりません" }, 404);
-  if (entry.lastSent && Date.now() - Date.parse(`${entry.lastSent}Z`) < 10 * 60 * 1000) {
-    return json({ error: "再送は10分以上あけてください" }, 429);
-  }
-  const sent = await sendEntryEmail(env, { ...entry, contest: entry });
-  await env.DB.prepare(`UPDATE entries SET email_delivery_status=?,last_email_sent_at=CURRENT_TIMESTAMP WHERE id=?`)
-    .bind(sent ? "sent" : "failed", entry.id).run();
-  return json({ sent });
 }

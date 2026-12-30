@@ -8,7 +8,6 @@
 - Cloudflare Workers Vite Plugin
 - Cloudflare Workers（API・メール送信）
 - Cloudflare D1（SQLite）
-- Resend（本番の登録完了メール）
 - Recharts（日次指数チャート）
 
 フロントエンドとWorker APIを1つのリポジトリで管理します。Next.jsとSupabaseは使用していません。
@@ -93,15 +92,10 @@ npm run prices:import:remote -- "C:\path\to\stq_20260917.csv"
 
 取込処理はファイル名から日付を読み取り、銘柄情報と終値をupsertした後、コンテスト開始日を基準として日次指数と順位を再計算します。終値が空欄の銘柄は銘柄マスタだけ登録し、その日の株価登録をスキップします。
 
-## 本番メール
+## 入賞時の連絡
 
-Resendで送信元ドメインを認証後、次を設定します。
+連絡先は D1 の entries.contact で確認し、メールまたは X の DM で個別に連絡します。同じ大会で同じ連絡先の重複登録はできません。連絡先は非公開です。
 
-```bash
-npx wrangler secret put RESEND_API_KEY
-```
-
-`wrangler.jsonc` の `APP_ENV` を `production`、`APP_URL` を本番URL、`EMAIL_FROM` を認証済み送信元に変更してください。APIキーは `.env` やソースコードへ書かず、必ずWorker Secretに保存します。
 
 ## 本番デプロイ
 

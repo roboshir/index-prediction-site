@@ -61,3 +61,8 @@ footer>span{color:#788272}
   .header .brand { white-space: nowrap; }
   .header > .btn:not(:disabled) { white-space: nowrap; }
 }
+
+.entry-contact {
+  display: grid;
+  gap: 8px;
+}
