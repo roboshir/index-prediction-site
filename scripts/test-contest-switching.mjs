@@ -36,6 +36,17 @@ for (const name of ['0006_unique_contest_email.sql', '0007_winner_notifications.
 assert.equal(db.prepare('SELECT contact FROM entries WHERE id=1').get().contact, 'test1@example.com');
 db.exec("UPDATE entries SET contact='@public_user' WHERE id=2");
 assert.equal((await get('/api/contest')).contest.id,2);
+db.exec("UPDATE contests SET status='running', prize_1_amount=1200 WHERE id=1");
+db.exec("UPDATE contests SET prize_1_amount=2300 WHERE id=2");
+const overlapping = await get('/api/contest');
+assert.equal(overlapping.contest.id,2);
+assert.equal(overlapping.contest.participantCount,2);
+assert.equal(overlapping.contest.prize1Amount,2300);
+assert.equal(overlapping.rankingContest.id,1);
+assert.equal(overlapping.rankingContest.prize1Amount,1200);
+assert.deepEqual((await get('/api/rankings')).items.map(row=>row.entryPublicId),['ENTRY1']);
+db.exec("UPDATE contests SET status='finished' WHERE id=1");
+assert.equal((await get('/api/contest')).rankingContest.id,2);
 const stocks=await get('/api/stocks');assert.equal(stocks.items.length,5);assert.ok(stocks.items.every(s=>s.code!=='1001'));
 const ranking=await get('/api/rankings');assert.equal(ranking.asOf,'2026-10-20');assert.deepEqual(ranking.items.map(x=>[x.entryPublicId,x.rank]),[['ENTRY2',1],['ENTRY3',2]]);assert.equal(ranking.totalPages,1);assert.ok(!JSON.stringify(ranking).includes('@public_user'));
 assert.equal(db.prepare("SELECT rank FROM index_daily_values WHERE entry_id=1 AND date='2026-10-20'").get().rank,1);

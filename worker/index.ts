@@ -57,7 +57,7 @@ export default {
 };
 
 async function getStocks(url: URL, env: Env) {
-  const contest = await currentContest(env);
+  const contest = await selectContest(env, "entry");
   if (!contest) return json({ items: [] });
   const query = (url.searchParams.get("q") || "").trim().slice(0, 50);
   const escaped = query.replaceAll("\\", "\\\\").replaceAll("%", "\\%").replaceAll("_", "\\_");
@@ -78,7 +78,12 @@ async function getStocks(url: URL, env: Env) {
   return json({ items: stocks.results });
 }
 
-async function currentContest(env: Env) {
+async function selectContest(env: Env, purpose: "entry" | "ranking") {
+  const eligibility = purpose === "entry" ? "c.status='open'" : `
+    c.status='running' OR (
+      c.status='open' AND date('now', '+9 hours') BETWEEN c.contest_start AND c.contest_end
+    )`;
+  const priority = purpose === "ranking" ? "CASE WHEN c.status='running' THEN 0 ELSE 1 END," : "";
   return env.DB.prepare(`
     SELECT c.id,c.name,c.status,c.entry_start entryStart,c.entry_end entryEnd,
            c.contest_start contestStart,c.contest_end contestEnd,
@@ -88,16 +93,19 @@ async function currentContest(env: Env) {
            COUNT(e.id) participantCount
     FROM contests c
     LEFT JOIN entries e ON e.contest_id=c.id
-    WHERE c.status IN ('open','running')
+    WHERE ${eligibility}
     GROUP BY c.id
-    ORDER BY c.id DESC
+    ORDER BY ${priority} c.id DESC
     LIMIT 1
   `).first<Schedule & { id: number }>();
 }
 
 async function getContest(env: Env) {
-  const contest = await currentContest(env);
-  return json({ contest: contest || null, serverNow: Date.now() });
+  const [contest, rankingContest] = await Promise.all([
+    selectContest(env, "entry"),
+    selectContest(env, "ranking"),
+  ]);
+  return json({ contest: contest || null, rankingContest: rankingContest || null, serverNow: Date.now() });
 }
 
 async function createEntry(request: Request, env: Env) {
@@ -105,7 +113,7 @@ async function createEntry(request: Request, env: Env) {
   if (!parsed.success) return json({ error: parsed.error.issues[0]?.message || "入力内容を確認してください" }, 400);
 
   const value = parsed.data;
-  const contest = await currentContest(env);
+  const contest = await selectContest(env, "entry");
   if (!contest || !entryWindow(contest, Date.now()).open) return json({ error: "現在エントリー受付中のコンテストはありません" }, 409);
   if (value.contestId !== contest.id) return json({ error: "大会が切り替わりました。ページを再読み込みして、銘柄を選び直してください" }, 409);
 
@@ -198,7 +206,7 @@ async function getRankings(url: URL, env: Env) {
   const page = Math.max(1, Number(url.searchParams.get("page")) || 1);
   const limit = 30;
   const offset = (page - 1) * limit;
-  const contest = await currentContest(env);
+  const contest = await selectContest(env, "ranking");
   if (!contest) return json({ items: [], page, totalPages: 1, asOf: null });
   const latest = await env.DB.prepare(`SELECT MAX(d.date) date FROM index_daily_values d JOIN entries e ON e.id=d.entry_id WHERE e.contest_id=?`).bind(contest.id).first<{ date: string | null }>();
   if (!latest?.date) return json({ items: [], page, totalPages: 1, asOf: null });

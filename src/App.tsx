@@ -17,16 +17,17 @@ function Card({ children, className = "" }: { children: React.ReactNode; classNa
 function Rate({ value }: { value: number }) { return <span className={value >= 0 ? "positive" : "negative"}>{value >= 0 ? "+" : ""}{value.toFixed(2)}%</span>; }
 
 type ContestData = Awaited<ReturnType<typeof api.contest>>["contest"];
-const ContestContext = createContext<{contest:ContestData;open:boolean;label:string;state:string}>({contest:null,open:false,label:"受付状況を確認中…",state:"loading"});
+const ContestContext = createContext<{contest:ContestData;rankingContest:ContestData;open:boolean;label:string;state:string}>({contest:null,rankingContest:null,open:false,label:"受付状況を確認中…",state:"loading"});
 function useContestSchedule(){
   const [contest,setContest]=useState<ContestData>(null);
+  const [rankingContest,setRankingContest]=useState<ContestData>(null);
   const [ready,setReady]=useState(false);
   const [failed,setFailed]=useState(false);
   const [clock,setClock]=useState({server:Date.now(),received:performance.now()});
   const [now,setNow]=useState(Date.now());
   useEffect(()=>{
     let active=true;
-    const refresh=()=>api.contest().then(data=>{if(active){setContest(data.contest);setClock({server:data.serverNow,received:performance.now()});setNow(data.serverNow);setReady(true);setFailed(false)}}).catch(()=>{if(active){setFailed(true);setReady(true)}});
+    const refresh=()=>api.contest().then(data=>{if(active){setContest(data.contest);setRankingContest(data.rankingContest);setClock({server:data.serverNow,received:performance.now()});setNow(data.serverNow);setReady(true);setFailed(false)}}).catch(()=>{if(active){setFailed(true);setReady(true)}});
     void refresh();
     const timer=window.setInterval(()=>{void refresh()},30000);
     const focus=()=>{void refresh()};
@@ -34,7 +35,7 @@ function useContestSchedule(){
     return()=>{active=false;window.clearInterval(timer);window.removeEventListener("focus",focus)};
   },[]);
   useEffect(()=>{const tick=()=>setNow(clock.server+performance.now()-clock.received);tick();const timer=window.setInterval(tick,1000);return()=>window.clearInterval(timer)},[clock]);
-  return {contest,...(!ready?{open:false,label:"受付状況を確認中…",state:"loading"}:failed?{open:false,label:"受付状況を取得できません",state:"error"}:entryWindow(contest,now))};
+  return {contest,rankingContest,...(!ready?{open:false,label:"受付状況を確認中…",state:"loading"}:failed?{open:false,label:"受付状況を取得できません",state:"error"}:entryWindow(contest,now))};
 }
 
 export default function App() {
@@ -46,7 +47,7 @@ export default function App() {
   useEffect(()=>{const onPop=()=>{const id=window.location.pathname.match(/^\/index\/([^/]+)$/)?.[1];setDetailId(id?decodeURIComponent(id):"");setPage(id?"index":pageFromPath(window.location.pathname))};window.addEventListener("popstate",onPop);return()=>window.removeEventListener("popstate",onPop)},[]);
   const navigate:Navigate = (next,id) => { const path=next==="index"&&id?`/index/${encodeURIComponent(id)}`:["ranking","terms","privacy","entry"].includes(next)?`/${next}`:"/";window.history.pushState({},"",path);setDetailId(id||"");setPage(next);window.scrollTo({ top: 0, behavior: "smooth" }); };
   return <ContestContext.Provider value={schedule}><div className="app"><Header page={page} navigate={navigate}/><main>
-    {page === "home" && <HomePage navigate={navigate}/>} {page === "entry" && <EntryPage key={schedule.contest?.id??"none"} onDone={(v) => { setCompleted(v); navigate("complete"); }}/>} {page === "complete" && completed && <CompletePage result={completed} navigate={navigate}/>} {page === "ranking" && <RankingPage key={schedule.contest?.id??"none"} navigate={navigate}/>} {page === "lookup" && <LookupPage/>} {page === "index" && <IndexPage id={detailId} navigate={navigate}/>}
+    {page === "home" && <HomePage navigate={navigate}/>} {page === "entry" && <EntryPage key={schedule.contest?.id??"none"} onDone={(v) => { setCompleted(v); navigate("complete"); }}/>} {page === "complete" && completed && <CompletePage result={completed} navigate={navigate}/>} {page === "ranking" && <RankingPage key={schedule.rankingContest?.id??"none"} navigate={navigate}/>} {page === "lookup" && <LookupPage/>} {page === "index" && <IndexPage id={detailId} navigate={navigate}/>}
     {(page === "terms" || page === "privacy") && <LegalPage kind={page}/>}
   </main><Footer/></div></ContestContext.Provider>;
 }
@@ -58,18 +59,21 @@ function Header({ page, navigate }: { page: Page; navigate: (p: Page) => void })
 function HomePage({ navigate }: { navigate: (p: Page) => void }) {
   const schedule=useContext(ContestContext);
   const {contest}=schedule;
-  const prizeTitle=contest?.contestStart?`${contest.contestStart.slice(0,4)}年${Number(contest.contestStart.slice(5,7))}月大会の賞品`:"大会の賞品";
   return <><section className="hero"><div className="eyebrow">FREE SIMULATION CONTEST</div><h1>選ぶのは、<em>5銘柄。</em><br/>競うのは、あなたの視点。</h1><p>日本株5銘柄と構成比率を決めて、オリジナル指数を作り、上昇率を競って賞品をGETしよう。実際の投資や金銭取引はありません。</p><div className="hero-actions"><Button disabled={!schedule.open} onClick={() => navigate("entry")}>{schedule.label}</Button><Button kind="outline" onClick={() => navigate("ranking")}>ランキングを見る</Button></div></section>
-  <section className="section contest"><div><div className="eyebrow">{schedule.state==="open"?"NOW OPEN":schedule.state==="upcoming"?"COMING SOON":"CONTEST"}</div><h2>{contest?.name || "開催中コンテスト"}</h2><p>{schedule.open?"参加無料。5銘柄のウェイト合計を100%にしてエントリーしてください。":schedule.label}</p>{contest&&<div className="monthly-prizes"><div className="prize-title"><Trophy/><div><small>{prizeTitle}</small><strong>上位3名にプレゼント</strong></div></div><div className="prize-list">{[{name:contest.prize1Name,amount:contest.prize1Amount},{name:contest.prize2Name,amount:contest.prize2Amount},{name:contest.prize3Name,amount:contest.prize3Amount}].map((prize,i)=><div className={`prize${i===0?" first":""}`} key={i}><span>{i+1}位</span><strong>{prize.amount.toLocaleString("ja-JP")}円分</strong><small>{prize.name}</small></div>)}</div></div>}</div><div className="stats"><div><small>エントリー期間（日本時間）</small><strong>{contest?.entryStart} — {contest?.entryEnd}</strong></div><div><small>コンテスト期間</small><strong>{contest?.contestStart} — {contest?.contestEnd}</strong></div><div><small>現在の参加者</small><strong>{contest?.participantCount ?? 0}<span>人</span></strong></div></div></section>
+  <section className="section contest"><div><div className="eyebrow">次回大会</div><h2>{contest?.name || "次回大会は未定です"}</h2><p>{schedule.open?"参加無料。5銘柄のウェイト合計を100%にしてエントリーしてください。":schedule.label}</p>{contest&&<ContestPrizes contest={contest}/>}</div>{contest&&<div className="stats"><div><small>エントリー期間（日本時間）</small><strong>{contest?.entryStart} — {contest?.entryEnd}</strong></div><div><small>コンテスト期間</small><strong>{contest?.contestStart} — {contest?.contestEnd}</strong></div><div><small>次回大会の参加者</small><strong>{contest?.participantCount ?? 0}<span>人</span></strong></div></div>}</section>
   <HomeRanking navigate={navigate}/>
   <section className="section"><div className="section-head"><div><div className="eyebrow">HOW IT WORKS</div><h2>3ステップで参加</h2></div></div><div className="steps"><Card><span>01</span><Crown/><h3>5銘柄を選ぶ</h3><p>日本株から重複しない5銘柄を選択します。</p><StockSelectionIllustration/></Card><Card><span>02</span><BarChart3/><h3>比率を決める</h3><p>各5〜50%、合計100%になるよう調整します。</p><WeightIllustration/></Card><Card><span>03</span><Trophy/><h3>上昇率を競う</h3><p>ランキングTOP3を目指して、賞品をGETしよう！</p><PrizeIllustration/></Card></div></section></>;
 }
 
+function ContestPrizes({ contest }: { contest: NonNullable<ContestData> }) {
+  return <div className="monthly-prizes"><div className="prize-title"><Trophy/><div><small>{contest.name}の賞品</small><strong>上位3名にプレゼント</strong></div></div><div className="prize-list">{[{name:contest.prize1Name,amount:contest.prize1Amount},{name:contest.prize2Name,amount:contest.prize2Amount},{name:contest.prize3Name,amount:contest.prize3Amount}].map((prize,i)=><div className={`prize${i===0?" first":""}`} key={i}><span>{i+1}位</span><strong>{prize.amount.toLocaleString("ja-JP")}円分</strong><small>{prize.name}</small></div>)}</div></div>;
+}
+
 function HomeRanking({ navigate }: { navigate: (p: Page) => void }) {
-  const {contest}=useContext(ContestContext);
+  const {rankingContest}=useContext(ContestContext);
   const [rows,setRows]=useState<RankingRow[]>([]); const [asOf,setAsOf]=useState<string|null>(null);
-  useEffect(()=>{setRows([]);setAsOf(null);let active=true;api.rankings(1).then(r=>{if(active){setRows(r.items.slice(0,5));setAsOf(r.asOf)}}).catch(()=>{if(active){setRows([]);setAsOf(null)}});return()=>{active=false}},[contest?.id]);
-  return <section className="section home-ranking"><div className="section-head ranking-heading"><div><div className="eyebrow">LIVE LEADERBOARD</div><h2>現在のランキング</h2><p>{asOf?`${asOf} 終値時点`:"株価データの反映をお待ちください"}</p></div><Button kind="outline" onClick={()=>navigate("ranking")}>全ランキングを見る</Button></div><RankingDisclosure/><Card><div className="table-wrap"><table><thead><tr><th>順位</th><th>ニックネーム</th><th>指数名</th><th>現在指数</th><th>騰落率</th></tr></thead><tbody><RankingRows rows={rows} navigate={navigate}/></tbody></table></div></Card></section>;
+  useEffect(()=>{setRows([]);setAsOf(null);let active=true;api.rankings(1).then(r=>{if(active){setRows(r.items.slice(0,5));setAsOf(r.asOf)}}).catch(()=>{if(active){setRows([]);setAsOf(null)}});return()=>{active=false}},[rankingContest?.id]);
+  return <section className="section home-ranking"><div className="section-head ranking-heading"><div><div className="eyebrow">{rankingContest ? `開催中の大会 · ${rankingContest.name}` : "開催中の大会はありません"}</div><h2>現在のランキング</h2><p>{asOf?`${asOf} 終値時点`:"株価データの反映をお待ちください"}</p></div><Button kind="outline" onClick={()=>navigate("ranking")}>全ランキングを見る</Button></div>{rankingContest&&<ContestPrizes contest={rankingContest}/>}<RankingDisclosure/><Card><div className="table-wrap"><table><thead><tr><th>順位</th><th>ニックネーム</th><th>指数名</th><th>現在指数</th><th>騰落率</th></tr></thead><tbody><RankingRows rows={rows} navigate={navigate}/></tbody></table></div></Card></section>;
 }
 
 function PrizeIllustration(){return <svg className="prize-illustration" viewBox="0 0 280 135" fill="none" aria-hidden="true"><ellipse cx="140" cy="123" rx="115" ry="9" fill="#edf4e7"/><path d="M49 80h59v42H49z" fill="#dbe8ed"/><path d="M108 56h64v66h-64z" fill="#f8d66d"/><path d="M172 91h59v31h-59z" fill="#f1ddca"/><g fill="#374132" fontFamily="sans-serif" fontSize="20" fontWeight="700" textAnchor="middle"><text x="79" y="107">2</text><text x="140" y="94">1</text><text x="201" y="114">3</text></g><path d="M126 15h28v13a14 14 0 0 1-28 0V15Z" fill="#efb92c"/><path d="M126 19h-9v6c0 8 7 12 14 12m23-18h9v6c0 8-7 12-14 12m-9 6v10m-9 0h18" stroke="#bc8814" strokeWidth="3" strokeLinecap="round"/><path d="m67 36 3 7 8 1-6 5 2 8-7-4-7 4 2-8-6-5 8-1Zm143-12 2 5 6 1-4 4 1 6-5-3-5 3 1-6-4-4 6-1Z" fill="#a8cf55"/><path d="m90 23 5 6m91 27 6-4m-153 13 6-3m191 4 5 6" stroke="#91b74d" strokeWidth="3" strokeLinecap="round"/></svg>}
@@ -123,6 +127,7 @@ function RankingBreadcrumb({ navigate, detail = false }: { navigate: Navigate; d
 }
 
 function RankingPage({navigate}:{navigate:Navigate}){
+  const {rankingContest}=useContext(ContestContext);
   const[rows,setRows]=useState<RankingRow[]>([]);
   const[page,setPage]=useState(1);const[total,setTotal]=useState(1);
   const[asOf,setAsOf]=useState<string|null>(null);const[error,setError]=useState("");
@@ -136,7 +141,7 @@ function RankingPage({navigate}:{navigate:Navigate}){
   },[page,filter]);
   const search=(e:React.FormEvent)=>{e.preventDefault();setPage(1);setFilter({query:query.trim(),field})};
   return <div className="page ranking-page"><RankingBreadcrumb navigate={navigate}/>
-  <div className="page-title"><div className="eyebrow">LEADERBOARD</div><h1>ランキング</h1>{asOf&&<p>{asOf} 終値時点の最新順位です。</p>}<RankingDisclosure/></div>
+  <div className="page-title"><div className="eyebrow">{rankingContest ? `開催中の大会 · ${rankingContest.name}` : "開催中の大会はありません"}</div><h1>ランキング</h1>{asOf&&<p>{asOf} 終値時点の最新順位です。</p>}{rankingContest&&<ContestPrizes contest={rankingContest}/>}<RankingDisclosure/></div>
     <Card><form className="ranking-search" role="search" onSubmit={search}>
       <label>検索対象<select value={field} onChange={e=>setField(e.target.value)}><option value="all">すべて</option><option value="nickname">ニックネーム</option><option value="indexName">指数名</option></select></label>
       <label>キーワード<input type="search" maxLength={100} placeholder="ニックネーム・指数名で検索" value={query} onChange={e=>setQuery(e.target.value)}/></label>

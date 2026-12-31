@@ -81,12 +81,12 @@ ON CONFLICT(code) DO UPDATE SET company_name=excluded.company_name,market_code=e
   const eligibilityStatements = stocks.map((stock) => `
 INSERT INTO contest_stocks(contest_id,stock_code,source_date)
 SELECT id,${sql(stock.code)},${sql(sourceDate)} FROM contests
-WHERE status IN ('open','running') ORDER BY id DESC LIMIT 1;
+WHERE status='open' ORDER BY id DESC LIMIT 1;
   `.trim());
   writeFileSync(sqlPath, `
 ${stockStatements.join("\n")}
 DELETE FROM contest_stocks
-WHERE contest_id=(SELECT id FROM contests WHERE status IN ('open','running') ORDER BY id DESC LIMIT 1);
+WHERE contest_id=(SELECT id FROM contests WHERE status='open' ORDER BY id DESC LIMIT 1);
 ${eligibilityStatements.join("\n")}
 `, "utf8");
   runWrangler(mode, ["d1", "execute", "kabuka-competition-db", mode === "local" ? "--local" : "--remote", `--file=${sqlPath}`]);
