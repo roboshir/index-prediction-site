@@ -7,7 +7,7 @@ import { entryWindow } from "./contestSchedule";
 import { api } from "./api";
 import type { EntryDetail, EntryResult, RankingRow, StockOption, StockPick } from "./types";
 
-type Page = "home" | "entry" | "complete" | "ranking" | "lookup" | "index" | "terms" | "privacy";
+type Page = "home" | "entry" | "complete" | "ranking" | "lookup" | "participants" | "index" | "terms" | "privacy";
 type Navigate = (page:Page,id?:string)=>void;
 const defaultStocks = ["7203", "9984", "6758", "8306", "9432"];
 const stockNames: Record<string, string> = { "7203":"トヨタ自動車", "9984":"ソフトバンクG", "6758":"ソニーG", "8306":"三菱UFJ", "9432":"NTT", "8058":"三菱商事", "7974":"任天堂", "6861":"キーエンス", "6501":"日立製作所", "4502":"武田薬品" };
@@ -40,14 +40,14 @@ function useContestSchedule(){
 
 export default function App() {
   const schedule=useContestSchedule();
-  const initialId=window.location.pathname.match(/^\/index\/([^/]+)$/)?.[1]||"";
-  const [page, setPage] = useState<Page>(initialId?"index":pageFromPath(window.location.pathname));
-  const [detailId,setDetailId]=useState(decodeURIComponent(initialId));
+  const initialRoute=window.location.pathname.match(/^\/(index|participants)\/([^/]+)$/);
+  const [page, setPage] = useState<Page>((initialRoute?.[1] as Page | undefined) ?? pageFromPath(window.location.pathname));
+  const [detailId,setDetailId]=useState(decodeURIComponent(initialRoute?.[2] ?? ""));
   const [completed, setCompleted] = useState<EntryResult | null>(null);
-  useEffect(()=>{const onPop=()=>{const id=window.location.pathname.match(/^\/index\/([^/]+)$/)?.[1];setDetailId(id?decodeURIComponent(id):"");setPage(id?"index":pageFromPath(window.location.pathname))};window.addEventListener("popstate",onPop);return()=>window.removeEventListener("popstate",onPop)},[]);
-  const navigate:Navigate = (next,id) => { const path=next==="index"&&id?`/index/${encodeURIComponent(id)}`:["ranking","terms","privacy","entry"].includes(next)?`/${next}`:"/";window.history.pushState({},"",path);setDetailId(id||"");setPage(next);window.scrollTo({ top: 0, behavior: "smooth" }); };
+  useEffect(()=>{const onPop=()=>{const route=window.location.pathname.match(/^\/(index|participants)\/([^/]+)$/);setDetailId(decodeURIComponent(route?.[2] ?? ""));setPage((route?.[1] as Page | undefined) ?? pageFromPath(window.location.pathname))};window.addEventListener("popstate",onPop);return()=>window.removeEventListener("popstate",onPop)},[]);
+  const navigate:Navigate = (next,id) => { const path=(next==="index"||next==="participants")&&id?`/${next}/${encodeURIComponent(id)}`:["ranking","terms","privacy","entry"].includes(next)?`/${next}`:"/";window.history.pushState({},"",path);setDetailId(id||"");setPage(next);window.scrollTo({ top: 0, behavior: "smooth" }); };
   return <ContestContext.Provider value={schedule}><div className="app"><Header page={page} navigate={navigate}/><main>
-    {page === "home" && <HomePage navigate={navigate}/>} {page === "entry" && <EntryPage key={schedule.contest?.id??"none"} onDone={(v) => { setCompleted(v); navigate("complete"); }}/>} {page === "complete" && completed && <CompletePage result={completed} navigate={navigate}/>} {page === "ranking" && <RankingPage key={schedule.rankingContest?.id??"none"} navigate={navigate}/>} {page === "lookup" && <LookupPage/>} {page === "index" && <IndexPage id={detailId} navigate={navigate}/>}
+    {page === "home" && <HomePage navigate={navigate}/>} {page === "entry" && <EntryPage key={schedule.contest?.id??"none"} onDone={(v) => { setCompleted(v); navigate("complete"); }}/>} {page === "complete" && completed && <CompletePage result={completed} navigate={navigate}/>} {page === "ranking" && <RankingPage key={schedule.rankingContest?.id??"none"} navigate={navigate}/>} {page === "lookup" && <LookupPage/>} {page === "participants" && <ParticipantsPage key={detailId} contestId={detailId}/>} {page === "index" && <IndexPage id={detailId} navigate={navigate}/>}
     {(page === "terms" || page === "privacy") && <LegalPage kind={page}/>}
   </main><Footer/></div></ContestContext.Provider>;
 }
@@ -56,17 +56,53 @@ function pageFromPath(path:string):Page { return path==="/terms"?"terms":path===
 
 function Header({ page, navigate }: { page: Page; navigate: (p: Page) => void }) { const schedule=useContext(ContestContext); const nav: Array<[Page,string]> = [["home","トップ"],["ranking","ランキング"]]; return <header className="header"><button className="brand" onClick={() => navigate("home")}><span className="brand-mark">M</span><span>マイ指数レース</span></button><nav>{nav.map(([p,l]) => <button key={p} className={page===p?"active":""} onClick={() => navigate(p)}>{l}</button>)}</nav><Button disabled={!schedule.open} onClick={() => navigate("entry")}>{schedule.label}</Button></header>; }
 
-function HomePage({ navigate }: { navigate: (p: Page) => void }) {
+function HomePage({ navigate }: { navigate: Navigate }) {
   const schedule=useContext(ContestContext);
   const {contest}=schedule;
   return <><section className="hero"><div className="eyebrow">FREE SIMULATION CONTEST</div><h1>選ぶのは、<em>5銘柄。</em><br/>競うのは、あなたの視点。</h1><p>日本株5銘柄と構成比率を決めて、オリジナル指数を作り、上昇率を競って賞品をGETしよう。実際の投資や金銭取引はありません。</p><div className="hero-actions"><Button disabled={!schedule.open} onClick={() => navigate("entry")}>{schedule.label}</Button><Button kind="outline" onClick={() => navigate("ranking")}>ランキングを見る</Button></div></section>
-  <section className="section contest"><div><div className="eyebrow">次回大会</div><h2>{contest?.name || "次回大会は未定です"}</h2><p>{schedule.open?"参加無料。5銘柄のウェイト合計を100%にしてエントリーしてください。":schedule.label}</p>{contest&&<ContestPrizes contest={contest}/>}</div>{contest&&<div className="stats"><div><small>エントリー期間（日本時間）</small><strong>{contest?.entryStart} — {contest?.entryEnd}</strong></div><div><small>コンテスト期間</small><strong>{contest?.contestStart} — {contest?.contestEnd}</strong></div><div><small>次回大会の参加者</small><strong>{contest?.participantCount ?? 0}<span>人</span></strong></div></div>}</section>
+  <section className="section contest"><div><div className="eyebrow">次回大会</div><h2>{contest?.name || "次回大会は未定です"}</h2><p>{schedule.open?"参加無料。5銘柄のウェイト合計を100%にしてエントリーしてください。":schedule.label}</p>{contest&&<ContestPrizes contest={contest}/>}</div>{contest&&<div className="stats"><div><small>エントリー期間（日本時間）</small><strong>{contest?.entryStart} — {contest?.entryEnd}</strong></div><div><small>コンテスト期間</small><strong>{contest?.contestStart} — {contest?.contestEnd}</strong></div><div><small>次回大会の参加者</small><span className="participant-stat-actions"><strong>{contest.participantCount}<span>人</span></strong><a className="participant-list-link" href={`/participants/${contest.id}`}>参加者一覧を見る <span aria-hidden="true">→</span></a></span></div></div>}</section>
   <HomeRanking navigate={navigate}/>
   <section className="section"><div className="section-head"><div><div className="eyebrow">HOW IT WORKS</div><h2>3ステップで参加</h2></div></div><div className="steps"><Card><span>01</span><Crown/><h3>5銘柄を選ぶ</h3><p>日本株から重複しない5銘柄を選択します。</p><StockSelectionIllustration/></Card><Card><span>02</span><BarChart3/><h3>比率を決める</h3><p>各5〜50%、合計100%になるよう調整します。</p><WeightIllustration/></Card><Card><span>03</span><Trophy/><h3>上昇率を競う</h3><p>ランキングTOP3を目指して、賞品をGETしよう！</p><PrizeIllustration/></Card></div></section></>;
 }
 
 function ContestPrizes({ contest }: { contest: NonNullable<ContestData> }) {
   return <div className="monthly-prizes"><div className="prize-title"><Trophy/><div><small>{contest.name}の賞品</small><strong>上位3名にプレゼント</strong></div></div><div className="prize-list">{[{name:contest.prize1Name,amount:contest.prize1Amount},{name:contest.prize2Name,amount:contest.prize2Amount},{name:contest.prize3Name,amount:contest.prize3Amount}].map((prize,i)=><div className={`prize${i===0?" first":""}`} key={i}><span>{i+1}位</span><strong>{prize.amount.toLocaleString("ja-JP")}円分</strong><small>{prize.name}</small></div>)}</div></div>;
+}
+
+function ParticipantsPage({ contestId }: { contestId: string }) {
+  const [page, setPage] = useState(1);
+  const [data, setData] = useState<Awaited<ReturnType<typeof api.participants>> | null>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    api.participants(contestId, page)
+      .then(result => { if (active) setData(result); })
+      .catch(error => { if (active) setError(error.message); });
+    return () => { active = false; };
+  }, [contestId, page]);
+
+  function changePage(next: number) {
+    setData(null);
+    setError("");
+    setPage(next);
+  }
+
+  return <div className="page ranking-page">
+    <nav className="breadcrumb" aria-label="パンくずリスト"><a href="/">トップページ</a><span aria-hidden="true">›</span><span aria-current="page">参加者一覧</span></nav>
+    <div className="page-title"><h1>参加者一覧</h1>{data && <p>{data.contestName} · {data.total}人</p>}</div>
+    {error ? <p role="alert">{error}</p> : !data ? <p role="status">読み込み中…</p> : <Card>
+      {data.items.length ? <div className="table-wrap"><table><thead><tr><th>ニックネーム</th><th>指数名</th></tr></thead>
+        <tbody>{data.items.map(entry => <tr key={entry.entryPublicId}><td>{entry.nickname}</td>
+          <td><a className="participant-list-link" href={`/index/${encodeURIComponent(entry.entryPublicId)}`}>{entry.indexName}</a></td></tr>)}</tbody></table></div>
+        : <p>まだ参加者はいません。</p>}
+      {data.totalPages > 1 && <div className="pager">
+        <Button kind="outline" disabled={data.page <= 1} onClick={() => changePage(data.page - 1)}>前へ</Button>
+        <span>{data.page} / {data.totalPages}</span>
+        <Button kind="outline" disabled={data.page >= data.totalPages} onClick={() => changePage(data.page + 1)}>次へ</Button>
+      </div>}
+    </Card>}
+  </div>;
 }
 
 function HomeRanking({ navigate }: { navigate: (p: Page) => void }) {
@@ -155,4 +191,4 @@ function LookupPage(){const[id,setId]=useState("");const[data,setData]=useState<
 
 function Footer(){return <footer><div className="brand"><span className="brand-mark">M</span><span>マイ指数レース</span></div><p>教育・エンターテインメント目的のシミュレーションです。投資助言・勧誘ではありません。</p><nav className="footer-legal" aria-label="規約・個人情報"><a href="/terms">利用規約</a><a href="/privacy">プライバシーポリシー</a></nav><span>© 2026 マイ指数レース</span></footer>}
 
-function IndexPage({id,navigate}:{id:string;navigate:Navigate}){const[data,setData]=useState<EntryDetail|null>(null);const[error,setError]=useState("");useEffect(()=>{let meta=document.querySelector('meta[name="robots"]') as HTMLMetaElement|null;if(!meta){meta=document.createElement("meta");meta.name="robots";document.head.appendChild(meta)}const previous=meta.content;meta.content="noindex, nofollow";api.entry(id).then(setData).catch(e=>setError(e.message));return()=>{if(meta)meta.content=previous}},[id]);if(error)return <div className="page"><div className="error">{error}</div><Button kind="outline" onClick={()=>navigate("ranking")}>ランキングへ戻る</Button></div>;if(!data)return <div className="page"><p>読み込み中…</p></div>;return <div className="page index-detail"><RankingBreadcrumb navigate={navigate} detail/><div className="page-title"><div className="eyebrow">INDEX DETAIL</div><h1>{data.indexName}</h1><p>{data.nickname} さんのオリジナル指数</p></div><div className="index-summary"><Card className="score"><small>CURRENT RANK</small><strong>{data.rank?`${data.rank}位`:"—"}</strong><div><span>現在指数 <b>{data.indexValue.toFixed(2)}</b></span><span>騰落率 <b><Rate value={data.returnRate}/></b></span></div></Card><Card className="index-pie"><CompositionPie stocks={data.stockReturns}/></Card></div><Card><h2>構成銘柄</h2><div className="index-holdings">{sortedStocks(data.stockReturns).map(stock=><div key={stock.code}><span><strong>{stock.code}</strong> {stock.name}<small>基準 {stock.baseDate||"—"}　{stock.basePrice==null?"終値なし":`${stock.basePrice.toLocaleString("ja-JP",{maximumFractionDigits:2})}円`}</small></span><b>{stock.weight}%</b></div>)}</div></Card><Card className="chart-card"><h2>指数の推移</h2><div className="chart"><ResponsiveContainer width="100%" height="100%"><AreaChart data={data.history}><CartesianGrid stroke="#dce3d7" vertical={false}/><XAxis dataKey="date" stroke="#788272"/><YAxis domain={["auto","auto"]} stroke="#788272"/><Tooltip formatter={(value)=>[Number(value).toFixed(2),"指数値"]}/><Area type="monotone" dataKey="indexValue" stroke="#74b900" fill="#74b90020" strokeWidth={3}/></AreaChart></ResponsiveContainer></div></Card></div>}
+function IndexPage({id,navigate}:{id:string;navigate:Navigate}){const[data,setData]=useState<EntryDetail|null>(null);const[error,setError]=useState("");useEffect(()=>{let meta=document.querySelector('meta[name="robots"]') as HTMLMetaElement|null;if(!meta){meta=document.createElement("meta");meta.name="robots";document.head.appendChild(meta)}const previous=meta.content;meta.content="noindex, nofollow";api.entry(id).then(setData).catch(e=>setError(e.message));return()=>{if(meta)meta.content=previous}},[id]);if(error)return <div className="page"><div className="error">{error}</div><Button kind="outline" onClick={()=>navigate("ranking")}>ランキングへ戻る</Button></div>;if(!data)return <div className="page"><p>読み込み中…</p></div>;return <div className="page index-detail"><RankingBreadcrumb navigate={navigate} detail/><div className="page-title"><div className="eyebrow">INDEX DETAIL</div><h1>{data.indexName}</h1><p>{data.nickname} さんのオリジナル指数</p><p>参加大会　{data.contestName}</p></div><div className="index-summary"><Card className="score"><small>CURRENT RANK</small><strong>{data.rank?`${data.rank}位`:"—"}</strong><div><span>現在指数 <b>{data.indexValue.toFixed(2)}</b></span><span>騰落率 <b><Rate value={data.returnRate}/></b></span></div></Card><Card className="index-pie"><CompositionPie stocks={data.stockReturns}/></Card></div><Card><h2>構成銘柄</h2><div className="index-holdings">{sortedStocks(data.stockReturns).map(stock=><div key={stock.code}><span><strong>{stock.code}</strong> {stock.name}<small>基準 {stock.baseDate||"—"}　{stock.basePrice==null?"終値なし":`${stock.basePrice.toLocaleString("ja-JP",{maximumFractionDigits:2})}円`}</small></span><b>{stock.weight}%</b></div>)}</div></Card><Card className="chart-card"><h2>指数の推移</h2><div className="chart"><ResponsiveContainer width="100%" height="100%"><AreaChart data={data.history}><CartesianGrid stroke="#dce3d7" vertical={false}/><XAxis dataKey="date" stroke="#788272"/><YAxis domain={["auto","auto"]} stroke="#788272"/><Tooltip formatter={(value)=>[Number(value).toFixed(2),"指数値"]}/><Area type="monotone" dataKey="indexValue" stroke="#74b900" fill="#74b90020" strokeWidth={3}/></AreaChart></ResponsiveContainer></div></Card></div>}

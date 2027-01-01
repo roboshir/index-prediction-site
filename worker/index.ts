@@ -46,6 +46,8 @@ export default {
       if (url.pathname === "/api/stocks" && request.method === "GET") return getStocks(url, env);
       if (url.pathname === "/api/entries" && request.method === "POST") return createEntry(request, env);
       if (url.pathname === "/api/rankings" && request.method === "GET") return getRankings(url, env);
+      const participants = url.pathname.match(/^\/api\/contests\/([1-9]\d*)\/participants$/);
+      if (participants && request.method === "GET") return getParticipants(env, Number(participants[1]), url.searchParams.get("page"));
       if (/^\/api\/entries\/[^/]+$/.test(url.pathname) && request.method === "GET") return getEntry(url, env);
       if (url.pathname.startsWith("/api/")) return json({ error: "APIが見つかりません" }, 404);
       return env.ASSETS.fetch(request);
@@ -253,14 +255,35 @@ async function getRankings(url: URL, env: Env) {
   return json({ items, page, totalPages: Math.max(1, Math.ceil((count?.total || 0) / limit)), asOf: latest.date });
 }
 
+async function getParticipants(env: Env, contestId: number, requestedPage: string | null) {
+  if (!Number.isSafeInteger(contestId)) return json({ error: "大会が見つかりません" }, 404);
+  const contest = await env.DB.prepare(`
+    SELECT c.name, COUNT(e.id) AS total
+    FROM contests c LEFT JOIN entries e ON e.contest_id=c.id
+    WHERE c.id=? AND c.status IN ('open','running')
+    GROUP BY c.id
+  `).bind(contestId).first<{ name: string; total: number }>();
+  if (!contest) return json({ error: "大会が見つかりません" }, 404);
+
+  const limit = 30;
+  const totalPages = Math.max(1, Math.ceil(contest.total / limit));
+  const page = Math.min(totalPages, Math.max(1, Math.trunc(Number(requestedPage) || 1)));
+  const { results: items } = await env.DB.prepare(`
+    SELECT entry_public_id AS entryPublicId, nickname, index_name AS indexName
+    FROM entries WHERE contest_id=?
+    ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?
+  `).bind(contestId, limit, (page - 1) * limit).all();
+  return json({ contestName: contest.name, total: contest.total, items, page, totalPages });
+}
+
 async function getEntry(url: URL, env: Env) {
   const entryPublicId = decodeURIComponent(url.pathname.split("/").pop() || "");
   const entry = await env.DB.prepare(`
     SELECT e.id,e.entry_public_id entryPublicId,e.nickname,e.index_name indexName,
-           c.contest_start contestStart,c.contest_end contestEnd
+           c.name contestName,c.contest_start contestStart,c.contest_end contestEnd
     FROM entries e JOIN contests c ON c.id=e.contest_id
     WHERE e.entry_public_id=?
-  `).bind(entryPublicId).first<{ id: number; entryPublicId: string; nickname: string; indexName: string; contestStart: string; contestEnd: string }>();
+  `).bind(entryPublicId).first<{ id: number; entryPublicId: string; nickname: string; indexName: string; contestName: string; contestStart: string; contestEnd: string }>();
   if (!entry) return json({ error: "Entry IDが見つかりません" }, 404);
 
   const holdings = await env.DB.prepare(`SELECT es.stock_code code,s.company_name name,es.weight FROM entry_stocks es JOIN stocks s ON s.code=es.stock_code WHERE es.entry_id=? ORDER BY es.id`)
@@ -287,6 +310,7 @@ async function getEntry(url: URL, env: Env) {
 
   return json({
     entryPublicId: entry.entryPublicId,
+    contestName: entry.contestName,
     nickname: entry.nickname,
     indexName: entry.indexName,
     stocks: holdings.results,

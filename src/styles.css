@@ -66,3 +66,28 @@ footer>span{color:#788272}
   display: grid;
   gap: 8px;
 }
+
+.participant-list-link { color: #4d8000; text-underline-offset: 3px; }
+.participant-stat-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 24px;
+}
+.stats .participant-list-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 700;
+  text-decoration: none;
+}
+.stats .participant-list-link:hover,
+.stats .participant-list-link:focus-visible {
+  background: #eef3e9;
+  text-decoration: underline;
+}
