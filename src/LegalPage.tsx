@@ -1,5 +1,5 @@
 // 募集開始前に、実際のお問い合わせ先へ置き換えてください。
-const contact = "未設定（募集開始前に設定）";
+const contact = "https://x.com/myindexrace";
 
 export function LegalPage({kind}:{kind:"terms"|"privacy"}) {
   return <article className="page narrow legal-page">
@@ -18,7 +18,9 @@ export function LegalPage({kind}:{kind:"terms"|"privacy"}) {
       <section><h2>5. 開示・訂正・削除等の依頼</h2><p>利用目的の通知、情報の開示、訂正、利用停止・削除等を希望する場合は、下記の問い合わせへご連絡ください。本人確認のうえ、法令に従って対応します。成績に結び付く情報の削除により、大会への継続参加や賞品の受領ができなくなる場合は事前に説明します。</p></section>
       <section><h2>6. 方針の変更</h2><p>取得情報、利用目的、外部サービスの利用等に変更がある場合は内容を見直し、重要な変更は適用前にサイト上で案内します。法令上同意が必要な変更では、事前に同意を取得します。</p></section>
     </>}
-    <section><h2>{kind==="terms"?"6. お問い合わせ":"7. お問い合わせ"}</h2><dl><dt>お問い合わせ先</dt><dd>{contact}</dd></dl></section>
+    <section><h2>{kind==="terms"?"6. お問い合わせ":"7. お問い合わせ"}</h2><dl><dt>お問い合わせ先</dt><dd>  <a href={contact} target="_blank" rel="noopener noreferrer">
+    運営者（@myindexrace）
+  </a></dd></dl></section>
     <a href="/">トップページへ戻る</a>
   </article>;
 }
